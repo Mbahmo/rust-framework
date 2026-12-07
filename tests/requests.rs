@@ -459,6 +459,13 @@ mod bodies {
     }
 
     #[tokio::test]
+    async fn json_lists_pass_through_the_input_middleware() {
+        let (status, text) = send("/api/import", r#"[{"sku":"  A  "},{"sku":"B "}]"#, &[]).await;
+
+        assert_eq!((status, text.as_str()), (200, "A,B"));
+    }
+
+    #[tokio::test]
     async fn json_that_doesnt_fit_is_unprocessable_and_other_bodies_are_bad_requests() {
         app()
             .post("/api/import")

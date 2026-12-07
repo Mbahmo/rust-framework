@@ -767,7 +767,8 @@ impl Request {
         }
     }
 
-    /// The body as JSON, whatever its shape, with the request's input transforms applied to an object.
+    /// The body as JSON, whatever its shape, with the request's input transforms applied to an object
+    /// or a list.
     pub(crate) fn json_body(&self) -> Result<InputValue> {
         let bytes = match &self.loaded {
             Some(Loaded::Bytes { bytes, .. }) => bytes,
@@ -786,8 +787,21 @@ impl Request {
 
         let max_key_bytes = limits::max_json_key_bytes(&self.parts.extensions);
         let (mut value, _) = parse_json_body(bytes, max_key_bytes)?;
-        if let (InputValue::Object(body), Some(transforms)) = (&mut value, Transforms::of(&self.parts.extensions)) {
-            transforms.apply_input(body);
+        if let Some(transforms) = Transforms::of(&self.parts.extensions) {
+            match &mut value {
+                InputValue::Object(body) => transforms.apply_input(body),
+                // A list's items get the paths `0`, `1`, and so on, as Laravel gives them...
+                InputValue::Array(items) => {
+                    let mut body: InputObject = std::mem::take(items)
+                        .into_iter()
+                        .enumerate()
+                        .map(|(index, item)| (index.to_string(), item))
+                        .collect();
+                    transforms.apply_input(&mut body);
+                    *items = body.into_values().collect();
+                }
+                _ => {}
+            }
         }
 
         Ok(value)
