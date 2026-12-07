@@ -97,7 +97,7 @@ impl Ddl {
 
         let mut definitions = Vec::new();
         for column in &blueprint.columns {
-            definitions.push(self.column(column)?);
+            definitions.push(self.column(blueprint, column)?);
         }
         let primary = primary_key(blueprint);
         if !primary.is_empty() {
@@ -172,7 +172,7 @@ impl Ddl {
                 let mut sql = format!(
                     "alter table {} {keyword} {}",
                     self.table(&blueprint.table),
-                    self.column(column)?
+                    self.column(blueprint, column)?
                 );
                 self.push_algorithm(&mut sql, column.instant, column.lock);
                 self.sql(sql);
@@ -332,7 +332,7 @@ impl Ddl {
     fn rebuild(&mut self, blueprint: &Blueprint) -> Result<()> {
         let mut rebuild = Rebuild::new(blueprint.table.clone());
         for column in &blueprint.columns {
-            let definition = self.column(column)?;
+            let definition = self.column(blueprint, column)?;
             if column.change {
                 if matches!(column.value, Some(ColumnValue::Stored(_) | ColumnValue::Virtual(_))) {
                     rebuild.generated.push(column.name.clone());
@@ -376,7 +376,7 @@ impl Ddl {
         let table = self.table(&blueprint.table);
         match self.driver {
             Driver::MySql | Driver::MariaDb => {
-                let mut sql = format!("alter table {table} modify {}", self.column(column)?);
+                let mut sql = format!("alter table {table} modify {}", self.column(blueprint, column)?);
                 self.push_algorithm(&mut sql, column.instant, column.lock);
                 self.sql(sql);
             }
@@ -631,12 +631,14 @@ impl Ddl {
     }
 
     /// A column's definition: its name, type, and modifiers.
-    fn column(&self, column: &ColumnDefinition) -> Result<String> {
+    fn column(&self, blueprint: &Blueprint, column: &ColumnDefinition) -> Result<String> {
         if let Some(misuse) = &column.misuse {
             return Err(crate::error::fail(misuse.clone()));
         }
         let generated = matches!(column.value, Some(ColumnValue::Stored(_) | ColumnValue::Virtual(_)));
         let auto_increment = is_auto_increment(column);
+        // A primary key the blueprint names, such as a composite one, takes the column's place...
+        let primary_key_inline = auto_increment && primary_key(blueprint).is_empty();
         if column.starting_value.is_some() && !auto_increment {
             return Err(crate::error::fail(format!(
                 "`starting_value` needs an auto-incrementing column; add `auto_increment` to column `{}`",
@@ -660,7 +662,7 @@ impl Ddl {
                     sql.push_str(if column.nullable { " null" } else { " not null" });
                 }
                 self.push_value(&mut sql, column)?;
-                if auto_increment {
+                if primary_key_inline {
                     sql.push_str(" primary key");
                 }
             }
@@ -683,7 +685,7 @@ impl Ddl {
                 }
                 // A changed column keeps the table's primary key, so naming it again would define two...
                 if auto_increment {
-                    sql.push_str(if column.change {
+                    sql.push_str(if column.change || !primary_key_inline {
                         " auto_increment"
                     } else {
                         " auto_increment primary key"

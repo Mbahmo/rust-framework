@@ -336,6 +336,50 @@ fn starting_values_restart_the_sequence_in_the_tables_schema() {
     );
 }
 
+fn orders(table: &mut Blueprint) {
+    table.increments("id");
+    table.integer("tenant_id");
+    table.primary(["id", "tenant_id"]);
+}
+
+/// A primary key the blueprint names replaces the one an auto-incrementing column would add, so
+/// the table doesn't get two.
+#[cfg(feature = "database-postgres")]
+#[test]
+fn a_named_primary_key_replaces_an_auto_incrementing_columns_for_postgres() {
+    assert_eq!(
+        sql(&postgres().schema().create("orders", orders)),
+        [
+            r#"create table "orders" ("id" serial not null, "tenant_id" integer not null, primary key ("id", "tenant_id"))"#
+        ]
+    );
+    assert_eq!(
+        sql(&postgres().schema().alter("orders", orders)),
+        [
+            r#"alter table "orders" add column "id" serial not null"#,
+            r#"alter table "orders" add column "tenant_id" integer not null"#,
+            r#"alter table "orders" add primary key ("id", "tenant_id")"#,
+        ]
+    );
+    assert_eq!(
+        sql(&postgres().schema().create("posts", |table| {
+            table.id().primary();
+        })),
+        [r#"create table "posts" ("id" bigserial not null, primary key ("id"))"#]
+    );
+}
+
+#[cfg(feature = "database-mysql")]
+#[test]
+fn a_named_primary_key_replaces_an_auto_incrementing_columns_for_mysql_and_mariadb() {
+    let expected = [
+        "create table `orders` (`id` int unsigned not null auto_increment, `tenant_id` int not null, primary key (`id`, `tenant_id`))",
+    ];
+
+    assert_eq!(sql(&mysql().schema().create("orders", orders)), expected);
+    assert_eq!(sql(&mariadb().schema().create("orders", orders)), expected);
+}
+
 #[cfg(feature = "database-mysql")]
 #[test]
 fn changing_columns_compiles_for_mysql_and_mariadb() {
