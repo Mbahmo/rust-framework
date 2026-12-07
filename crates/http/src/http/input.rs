@@ -796,7 +796,7 @@ fn record_conflict(conflicts: &mut Vec<Vec<String>>, path: Vec<String>) {
 
 /// Applies a JSON-map transform to the non-file entries of `input`, keeping any uploaded files in
 /// place.
-pub(crate) fn transform_object(input: &mut InputObject, transform: &dyn Fn(&mut Map<String, Value>)) {
+fn transform_object(input: &mut InputObject, transform: &dyn Fn(&mut Map<String, Value>)) {
     let mut json = to_json_map(input);
     transform(&mut json);
     sync_json_object(input, json);
@@ -859,7 +859,42 @@ fn preserve_files(value: &mut InputValue) -> bool {
 /// old input.
 pub(crate) const PASSWORD_FIELDS: [&str; 3] = ["password", "password_confirmation", "current_password"];
 
-pub(crate) type Transform = Arc<dyn Fn(&mut Map<String, Value>) + Send + Sync>;
+type ValueTransform = Arc<dyn Fn(&mut InputValue) + Send + Sync>;
+type ObjectTransform = Arc<dyn Fn(&mut Map<String, Value>) + Send + Sync>;
+
+#[derive(Clone)]
+pub(crate) enum Transform {
+    /// Walks any `InputValue` (objects, lists, and single values) directly in place.
+    Value(ValueTransform),
+    /// Mutates named fields on an object via `serde_json::Map`, used by `Request::transform_input`.
+    Object(ObjectTransform),
+}
+
+impl Transform {
+    pub(crate) fn apply_value(&self, value: &mut InputValue) {
+        match self {
+            Self::Value(transform) => transform(value),
+            Self::Object(transform) => {
+                if let InputValue::Object(object) = value {
+                    transform_object(object, transform.as_ref());
+                }
+            }
+        }
+    }
+
+    pub(crate) fn apply_input(&self, input: &mut InputObject) {
+        match self {
+            Self::Value(transform) => {
+                let mut value = InputValue::Object(std::mem::take(input));
+                transform(&mut value);
+                if let InputValue::Object(updated) = value {
+                    *input = updated;
+                }
+            }
+            Self::Object(transform) => transform_object(input, transform.as_ref()),
+        }
+    }
+}
 
 #[derive(Clone, Default)]
 pub struct Transforms(Vec<Transform>);
@@ -873,15 +908,20 @@ impl Transforms {
         self.0.push(transform);
     }
 
-    pub(crate) fn apply(&self, input: &mut Map<String, Value>) {
+    pub(crate) fn apply_value(&self, value: &mut InputValue) {
         for transform in &self.0 {
-            transform(input);
+            transform.apply_value(value);
         }
     }
 
     pub(crate) fn apply_input(&self, input: &mut InputObject) {
-        if !self.0.is_empty() {
-            transform_object(input, &|json| self.apply(json));
+        if self.0.is_empty() {
+            return;
+        }
+        let mut value = InputValue::Object(std::mem::take(input));
+        self.apply_value(&mut value);
+        if let InputValue::Object(updated) = value {
+            *input = updated;
         }
     }
 }
