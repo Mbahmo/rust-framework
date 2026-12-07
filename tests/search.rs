@@ -49,6 +49,7 @@ pub struct Headline {
     pub id: i64,
     #[search]
     pub title: String,
+    #[search(sortable)]
     pub rank: i64,
 }
 
@@ -597,8 +598,42 @@ async fn a_mixed_search_uses_the_postgres_full_text_index(app: Application) -> l
     .await
 }
 
+async fn a_search_orders_its_results_over_the_order_indexed_sets(app: Application) -> laravel::Result<()> {
+    app.scope(async || {
+        db::default_connection()?
+            .schema()
+            .create("headlines", |table| {
+                table.id();
+                table.string("title");
+                table.big_integer("rank");
+            })
+            .await?;
+        for rank in [3, 1, 2] {
+            create!(Headline {
+                title: format!("Headline {rank}"),
+                rank,
+            })
+            .await?;
+        }
+
+        assert_eq!(
+            Headline::search("headline").oldest(Headline::rank).keys().await?,
+            [2, 3, 1]
+        );
+        assert_eq!(
+            Headline::search("headline").keys().await?,
+            [3, 2, 1],
+            "without an order of its own, the newest keys come first"
+        );
+
+        Ok(())
+    })
+    .await
+}
+
 on_each_database! {
     a_search_matches_text_prefixes_and_full_text => "laravel_search_text",
+    a_search_orders_its_results_over_the_order_indexed_sets => "laravel_search_ordered",
     a_search_applies_the_model_querys_filters_and_orders => "laravel_search_filters",
     a_search_rejects_what_only_sql_can_run => "laravel_search_rules",
     search_pages_keep_the_query_string => "laravel_search_pages",

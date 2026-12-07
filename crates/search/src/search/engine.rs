@@ -484,7 +484,8 @@ pub(crate) mod database {
         let terms = search.terms.trim();
         // A row matches when one of its text fields holds the whole terms, and blank...
         // terms match every row...
-        let mut query = base;
+        // The search decides the order, so an order in `indexed()` gives way...
+        let mut query = base.unordered();
         let mut relevance = None;
         let mut filtered_in_branches = false;
         if !terms.is_empty() {
@@ -562,7 +563,7 @@ pub(crate) mod database {
                 M::META.name,
             ));
         }
-        let mut query = with_filters(base, filters)
+        let mut query = with_filters(base.unordered(), filters)
             .similar_to(
                 col(format!("{}.{EMBEDDING_COLUMN}", M::META.table)),
                 vector,
