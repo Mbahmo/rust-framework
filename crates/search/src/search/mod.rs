@@ -74,7 +74,7 @@ pub trait Searchable: Model + __Declared {
     fn needs_reindex(&self, changes: &Changes<Self>) -> bool {
         if Self::__DOCUMENT.is_some()
             || (Self::__DIMENSIONS.is_some() && self.embedding_input().is_some())
-            || !Self::indexed(crate::model::__query::<Self>()).filters().is_empty()
+            || !indexed_query::<Self>().filters().is_empty()
         {
             return true;
         }
@@ -118,4 +118,12 @@ pub trait Searchable: Model + __Declared {
     fn embedding_input(&self) -> Option<String> {
         None
     }
+}
+
+/// The model's [`Searchable::indexed`] query without any ordering it added.
+///
+/// `indexed` decides which rows belong to the index and which relations searches eager-load; each
+/// search, sync, and import chooses its own order.
+pub(crate) fn indexed_query<M: Searchable>() -> Builder<M> {
+    M::indexed(crate::model::__query::<M>()).unordered()
 }

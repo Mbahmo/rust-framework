@@ -392,7 +392,7 @@ async fn write<M: Searchable>(target: Option<&Arc<dyn ErasedEngine>>, keys: Vec<
         .iter()
         .map(|key| Ok(serde_json::from_value::<M::Key>(key.clone())?))
         .collect::<Result<Vec<_>>>()?;
-    let models = M::indexed(crate::model::__query::<M>())
+    let models = super::indexed_query::<M>()
         .use_write_connection()
         .find_many(typed)
         .await?;
@@ -519,7 +519,7 @@ fn import<M: Searchable>(fresh: bool) -> BoxFuture<'static, Result<Imported>> {
             _ => {}
         }
         let queued = Settings::current().queue;
-        let query = M::indexed(crate::model::__query::<M>());
+        let query = super::indexed_query::<M>();
         let mut rows = 0;
         let mut after: Option<M::Key> = None;
         loop {
@@ -528,7 +528,6 @@ fn import<M: Searchable>(fresh: bool) -> BoxFuture<'static, Result<Imported>> {
                 page = page.filter(M::META.key.expr().gt(last));
             }
             let models = page
-                .unordered()
                 .order_by(M::META.key.expr().asc())
                 .limit(CHUNK as u64)
                 .get()

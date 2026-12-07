@@ -484,8 +484,7 @@ pub(crate) mod database {
         let terms = search.terms.trim();
         // A row matches when one of its text fields holds the whole terms, and blank...
         // terms match every row...
-        // The search decides the order, so an order in `indexed()` gives way...
-        let mut query = base.unordered();
+        let mut query = base;
         let mut relevance = None;
         let mut filtered_in_branches = false;
         if !terms.is_empty() {
@@ -506,7 +505,7 @@ pub(crate) mod database {
                 // full-text GIN index unused and parses every row with `to_tsvector`. Unioning the...
                 // filtered keys lets each branch use its own indexes, pushes filters into both...
                 // scans, and spills cleanly on common terms...
-                let filtered = with_filters(query.clone().unordered(), filters);
+                let filtered = with_filters(query.clone(), filters);
                 let key = M::META.key.expr();
                 let like_keys = filtered
                     .clone()
@@ -563,7 +562,7 @@ pub(crate) mod database {
                 M::META.name,
             ));
         }
-        let mut query = with_filters(base.unordered(), filters)
+        let mut query = with_filters(base, filters)
             .similar_to(
                 col(format!("{}.{EMBEDDING_COLUMN}", M::META.table)),
                 vector,

@@ -137,7 +137,7 @@ impl<M: Searchable> Query<M> {
     pub fn __new(terms: impl Into<String>) -> Self {
         Self {
             terms: terms.into(),
-            base: M::indexed(crate::model::__query::<M>()),
+            base: super::indexed_query::<M>(),
             filters: Vec::new(),
             orders: Vec::new(),
             limit: None,

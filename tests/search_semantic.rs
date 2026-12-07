@@ -45,6 +45,25 @@ impl Searchable for TitledMemo {
     }
 }
 
+/// A memo whose `indexed` query sets an order opposite to semantic similarity, to check that the
+/// search's ranking wins over it.
+#[model(table = "memos", searchable(index = "ordered_memos", embedding(dimensions = 4)))]
+pub struct OrderedMemo {
+    pub id: i64,
+    #[search]
+    pub title: String,
+    #[search]
+    pub body: String,
+    pub category: String,
+    pub views: i64,
+}
+
+impl Searchable for OrderedMemo {
+    fn indexed(query: db::Builder<Self>) -> db::Builder<Self> {
+        query.latest(OrderedMemo::id)
+    }
+}
+
 #[model(searchable)]
 pub struct Plain {
     pub id: i64,
@@ -282,6 +301,18 @@ async fn semantic_and_hybrid_searches_rank_by_meaning(app: Application, batches:
             Some("How I make carbonara".to_owned())
         );
         assert_eq!(sizes(&batches), [1; 14], "each search embeds its terms");
+
+        assert_eq!(
+            OrderedMemo::search("pasta").semantic().keys().await?,
+            [notes[0].id, notes[2].id],
+            "similarity wins over the order `indexed` sets"
+        );
+        assert_eq!(
+            OrderedMemo::search("dessert").hybrid().weights(1.0, 2.0).keys().await?,
+            [notes[1].id, notes[2].id, notes[0].id],
+            "hybrid fusion uses text and semantic rankings, not `indexed`'s order"
+        );
+        assert_eq!(sizes(&batches), [1, 1]);
 
         Ok::<_, laravel::Error>(())
     })
