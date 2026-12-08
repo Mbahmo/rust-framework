@@ -220,11 +220,11 @@ async fn find_or_create_user(profile: &social::User) -> laravel::Result<Option<U
         return Ok(linked);
     }
 
-    let Some(email) = profile.verified_email() else {
+    let Some(email) = profile.verified_email().map(str::to_lowercase) else {
         return Ok(None);
     };
 
-    if let Some(mut user) = User::first_where(User::email.eq(email)).await? {
+    if let Some(mut user) = User::first_where(User::email.eq(&email)).await? {
         if user.email_verified_at.is_none() {
             update!(user { password: None, email_verified_at: laravel::now() }).await?;
         }
@@ -237,8 +237,8 @@ async fn find_or_create_user(profile: &social::User) -> laravel::Result<Option<U
     }
 
     let user = create!(User {
-        name: profile.name.as_deref().unwrap_or(email),
-        email,
+        name: profile.name.as_deref().unwrap_or(&email),
+        email: &email,
         email_verified_at: laravel::now(),
         provider: &profile.provider,
         provider_id: &profile.id,
@@ -250,6 +250,8 @@ async fn find_or_create_user(profile: &social::User) -> laravel::Result<Option<U
 ```
 
 The handler finds a returning user by their ID at the provider, which stays the same when they change their email address there. Always look users up by `profile.provider` and `profile.id` first, and never by email alone.
+
+Providers return the address with whatever capitals the user typed there, such as `Taylor@example.com`. The handler lowercases it, as your sign-up form does with `#[transform(lowercase)]`, because PostgreSQL and SQLite compare text case-sensitively. Without that, a user who signed up with a password would get a second, empty account instead of having theirs linked.
 
 The provider confirmed the new user's email address, so the handler marks it verified, and the user doesn't get a [verification email](verification.md). When the provider sends no verified address, the handler sends the user back to the login page with a message instead.
 
