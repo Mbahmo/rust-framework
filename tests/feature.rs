@@ -1131,6 +1131,7 @@ async fn flags_of_another_scope_or_kind_are_server_errors() -> laravel::Result<(
                 features.activate(flag("billing_v2")).await,
                 features.activate(flag("purchase-button")).await,
                 feature::activate(flag("new_api")).await,
+                feature::activate_with(flag("new_api"), json!(true)).await,
             ]
         })
         .await;
@@ -1138,6 +1139,7 @@ async fn flags_of_another_scope_or_kind_are_server_errors() -> laravel::Result<(
     let expected = [
         "the `billing_v2` flag is checked for `core::feature::Team`, not `core::feature::Member`",
         "the `purchase-button` flag has a rich value, so it activates with `activate_with`",
+        "the `new_api` flag is checked for `core::feature::Member`, not `laravel::feature::Global`",
         "the `new_api` flag is checked for `core::feature::Member`, not `laravel::feature::Global`",
     ];
     for (error, expected) in errors.into_iter().zip(expected) {

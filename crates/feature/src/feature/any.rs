@@ -36,7 +36,8 @@ use crate::error::Result;
 /// - JSON that doesn't fit the value type returns a `422` error that names the flag, and the store
 ///   keeps nothing.
 /// - A flag of another scope type, such as a team flag on `user.features()`, returns a `500` error.
-/// - `activate` on a rich flag returns a `500` error. `activate_with` on a `bool` flag takes `true`.
+/// - `activate` on a rich flag returns a `500` error. `activate_with` on a `bool` flag takes `true`,
+///   and any other value returns a `422` error.
 ///
 /// An external flag, which a [store](super::FeatureStore::defined_for) defines and
 /// [`Features::find`](super::Features::find) returns, has no function or value type. Its value is
