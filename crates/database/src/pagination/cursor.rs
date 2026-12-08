@@ -243,23 +243,6 @@ impl Cursor {
     }
 }
 
-/// Whether the database refused a bound value, such as a number too large to bind or text that
-/// isn't a timestamp, rather than failing in a way the first page would fail too.
-fn rejects_value(error: &crate::Error) -> bool {
-    match error.downcast_ref::<DatabaseError>() {
-        Some(DatabaseError::Encode(_)) => true,
-        // SQLSTATE class 22 is a data exception, 42883 and 42804 compare mismatched types, and
-        // MySQL reports an incorrect value under `HY000`...
-        Some(DatabaseError::Database(error)) => {
-            matches!(error.mysql_errno, Some(1292 | 1366 | 1525))
-                || error.code.as_deref().is_some_and(|code| {
-                    code.len() == 5 && (code.starts_with("22") || code == "42883" || code == "42804")
-                })
-        }
-        _ => false,
-    }
-}
-
 /// `value` as JSON, with each type JSON lacks under a key that names it.
 fn to_json(value: &Value<'static>) -> Json {
     let tagged = |tag: &str, value: String| Json::Object(Map::from_iter([(tag.to_owned(), Json::String(value))]));
@@ -344,12 +327,29 @@ where
             let mut requested = requested.filter(|_| cursor.is_some());
             let mut backwards = cursor.as_ref().is_some_and(|cursor| !cursor.points_to_next);
             let first_page = cursor.is_some().then(|| query.clone());
+            // A refused value aborts a PostgreSQL transaction, so inside one the cursor's page gets a
+            // savepoint, which keeps the transaction usable for the first page.
+            let savepoint = first_page
+                .as_ref()
+                .and_then(|query| query.on.connection().ok())
+                .filter(crate::db::Connection::in_transaction);
             let page = query::page(query, &orders, cursor.as_ref(), backwards, per_page);
+            let read = match savepoint {
+                Some(connection) => {
+                    let read = rows(page);
+                    connection.transaction(async move |_| read.await).await
+                }
+                None => rows(page).await,
+            };
 
-            let mut rows = match (rows(page).await, first_page) {
+            let mut rows = match (read, first_page) {
                 // A cursor names its values' types itself, so a forged one may hold a value the
                 // database can't compare with its column, such as text for an integer...
-                (Err(error), Some(query)) if rejects_value(&error) => {
+                (Err(error), Some(query))
+                    if error
+                        .downcast_ref::<DatabaseError>()
+                        .is_some_and(DatabaseError::rejects_value) =>
+                {
                     (cursor, requested, backwards) = (None, None, false);
                     rows(query::page(query, &orders, None, false, per_page)).await?
                 }

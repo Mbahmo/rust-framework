@@ -634,6 +634,21 @@ async fn cursor_contract(app: Application) -> laravel::Result<()> {
             }
         }
 
+        // Inside a transaction the cursor's page runs in a savepoint, so a refused value leaves the
+        // transaction usable for the first page and the queries after it.
+        let soon = URL_SAFE_NO_PAD.encode(json!({ "published_at": "soon", "id": 3, "_pointsToNextItems": true }).to_string());
+        db::default_connection()?
+            .transaction(async |_| {
+                let page = headlines().cursor_paginate::<Headline>(2).cursor(&soon).await?;
+                if postgres {
+                    assert_eq!(titles_of(&page, title), ["E", "D"]);
+                }
+                let first = headlines().cursor_paginate::<Headline>(2).await?;
+                assert_eq!(titles_of(&first, title), ["E", "D"]);
+                Ok(())
+            })
+            .await?;
+
         let articles = Article::query().with(Article::author).cursor_paginate(3).await?;
         let rest = Article::query()
             .with(Article::author)

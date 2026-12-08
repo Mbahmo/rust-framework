@@ -174,6 +174,27 @@ impl DatabaseError {
         matches!(self, Self::Database(error) if error.kind == ErrorKind::CheckViolation)
     }
 
+    /// Whether the database refused a bound value, such as text that isn't a timestamp or a number
+    /// too large to bind, rather than failing on the statement itself.
+    #[must_use]
+    pub(crate) fn rejects_value(&self) -> bool {
+        match self {
+            Self::Encode(_) => true,
+            // MySQL reports an out-of-range or incorrect value by its errno. PostgreSQL reports invalid
+            // text, a bad or overflowing datetime, an out-of-range number, and a comparison of
+            // mismatched types by SQLSTATE; other data exceptions, such as division by zero, aren't
+            // about the bound value.
+            Self::Database(error) => match error.mysql_errno {
+                Some(errno) => matches!(errno, 1264 | 1292 | 1366 | 1525),
+                None => matches!(
+                    error.code.as_deref(),
+                    Some("22P02" | "22007" | "22008" | "22003" | "42883" | "42804")
+                ),
+            },
+            _ => false,
+        }
+    }
+
     #[must_use]
     pub(crate) fn is_retryable(&self, driver: Driver) -> bool {
         let Some(server) = self.as_server_error() else {
