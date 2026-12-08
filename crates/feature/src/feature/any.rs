@@ -36,7 +36,7 @@ use crate::error::Result;
 /// - JSON that doesn't fit the value type returns a `422` error that names the flag, and the store
 ///   keeps nothing.
 /// - A flag of another scope type, such as a team flag on `user.features()`, returns a `500` error.
-/// - `activate` on a rich flag, or `activate_with` on a `bool` flag, returns a `500` error.
+/// - `activate` on a rich flag returns a `500` error. `activate_with` on a `bool` flag takes `true`.
 ///
 /// An external flag, which a [store](super::FeatureStore::defined_for) defines and
 /// [`Features::find`](super::Features::find) returns, has no function or value type. Its value is
@@ -264,12 +264,6 @@ impl<I: Into<Input<Json>>> __ActivateWith<I> for AnyFlag {
     fn __with(&self, value: I) -> Result<Json> {
         let value = value.into().0;
 
-        if !self.is_rich() && !self.is_external() {
-            return Err(crate::error::fail(format!(
-                "the `{}` flag is a `bool`, so it activates with `activate`",
-                self.name()
-            )));
-        }
         if value == Json::Bool(false) {
             return Err(crate::abort_with(
                 422,
