@@ -155,7 +155,7 @@ async fn advance_claimed(
 
             Err(error)
         }
-        (Some(Ending::Lost), _) => Ok(Advanced::Lost),
+        (Some(Ending::Lost), _) | (None, Driven::Ended) => Ok(Advanced::Lost),
         (Some(Ending::Broken(error)), _) | (None, Driven::Returned(Err(error))) => {
             fail(&*store, &record, &lease, Some(registration), error).await
         }
@@ -260,8 +260,8 @@ async fn emit<E: Send + Sync + 'static>(event: E) {
 
 /// Run `future`, renewing the run's lease until it finishes or the lease is lost.
 ///
-/// When the run was cancelled, the operation that's running finishes, but none starts after it.
-/// When another worker claimed the run, it runs that operation again, so `future` stops at once.
+/// When the run was cancelled, the operations that are running finish, and none starts after them.
+/// When another worker claimed the run, it runs them again, so `future` stops at once.
 async fn renewing<F: Future>(store: &dyn ErasedStore, run: &Run, lease: &Lease, future: F) -> Option<F::Output> {
     let mut future = pin!(future);
     let period = LEASE / 3;
@@ -273,12 +273,19 @@ async fn renewing<F: Future>(store: &dyn ErasedStore, run: &Run, lease: &Lease, 
                 match store.renew(run.id(), lease, LEASE).await {
                     Ok(true) => {}
                     Ok(false) => {
+                        let cancelled = match store.find(run.id()).await {
+                            Ok(Some(record)) => record.status == Status::Cancelled,
+                            Ok(None) => false,
+                            Err(error) => {
+                                Context::expect("a workflow advance").report(error);
+                                false
+                            }
+                        };
+                        if !cancelled {
+                            return None;
+                        }
                         run.state().ending.get_or_insert(Ending::Lost);
-                        let cancelled = matches!(
-                            store.find(run.id()).await,
-                            Ok(Some(record)) if record.status == Status::Cancelled
-                        );
-                        return if cancelled { Some(future.await) } else { None };
+                        return Some(future.await);
                     }
                     Err(error) => Context::expect("a workflow advance").report(error),
                 }
@@ -293,12 +300,14 @@ enum Driven {
     Returned(Result<String>),
     /// Every operation `handle` waits on suspended the run.
     Suspended(Option<Timestamp>),
+    /// An operation halted the advance because the lease was lost or a store write failed.
+    Ended,
     /// `handle` waits on something that is neither an operation nor ready.
     Outside,
 }
 
 /// Poll `handle` until it returns, or until it is pending with no operation doing work. It has
-/// then suspended, when an operation suspended the run, or it awaits something outside a step.
+/// then ended, suspended, or awaited something outside a step.
 fn drive<'a>(run: &'a Run, mut handle: BoxFuture<'static, Result<String>>) -> impl Future<Output = Driven> + Send + 'a {
     poll_fn(move |cx| {
         loop {
@@ -320,9 +329,12 @@ fn drive<'a>(run: &'a Run, mut handle: BoxFuture<'static, Result<String>>) -> im
                 continue;
             }
 
-            return Poll::Ready(match state.suspension() {
-                Some(wake_at) => Driven::Suspended(wake_at),
-                None => Driven::Outside,
+            return Poll::Ready(if state.ending.is_some() {
+                Driven::Ended
+            } else if let Some(wake_at) = state.suspension() {
+                Driven::Suspended(wake_at)
+            } else {
+                Driven::Outside
             });
         }
     })

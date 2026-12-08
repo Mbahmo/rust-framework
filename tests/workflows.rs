@@ -975,10 +975,40 @@ impl EncodesVideo {
                 Ok(())
             })
             .await;
-        // Even when the workflow handles the cancelled step's error, nothing starts after it.
+        // A cancelled step halts the advance instead of returning a synthetic error to `handle`.
+        records.push("after encode");
         if encoded.is_ok() {
             return Ok(());
         }
+
+        run.step("publish", async {
+            records.push("published");
+            Ok(())
+        })
+        .await
+    }
+}
+
+#[derive(Queueable)]
+struct EncodesInParallel;
+
+#[workflow]
+impl EncodesInParallel {
+    async fn handle(self, run: &Run, records: Inject<Records>) -> laravel::Result<()> {
+        let id = run.id();
+        task::try_join!(
+            run.step("thumbnail", async {
+                workflow::cancel(id).await?;
+                tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+                records.push("thumbnail");
+                Ok(())
+            }),
+            run.step("encode", async {
+                tokio::time::sleep(std::time::Duration::from_secs(90)).await;
+                records.push("encoded");
+                Ok(())
+            }),
+        )?;
 
         run.step("publish", async {
             records.push("published");
@@ -995,6 +1025,15 @@ async fn a_step_running_when_its_run_is_cancelled_finishes() {
 
     assert_eq!(run.info().unwrap().status(), workflow::Status::Cancelled);
     assert_eq!(records(&app).await, ["encoded"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn parallel_steps_running_when_their_run_is_cancelled_all_finish() {
+    let app = app();
+    let run = app.workflow(EncodesInParallel).await;
+
+    assert_eq!(run.info().unwrap().status(), workflow::Status::Cancelled);
+    assert_eq!(records(&app).await, ["thumbnail", "encoded"]);
 }
 
 #[derive(Queueable)]
