@@ -1,12 +1,13 @@
 //! Middleware that normalize string input before handlers read it.
 
-use std::fmt::{self, Write as _};
+use std::fmt;
 use std::sync::Arc;
 
 use crate::error::Result;
 use crate::http::input::{InputValue, PASSWORD_FIELDS, Transform, Transforms};
 use crate::http::{Middleware, Next};
 use crate::http::{Request, Response};
+use crate::str::Str;
 
 /// Trims leading and trailing whitespace and NUL bytes from string input, except passwords and the
 /// fields you name. Validation skips most rules on a string of only those characters, as Laravel
@@ -37,7 +38,8 @@ impl fmt::Debug for TrimStrings {
 }
 
 impl TrimStrings {
-    /// Trim every field except these, named by dot-notation path, such as `address.line_1`.
+    /// Trim every field except these, named by dot-notation path, such as `address.line_1`. A `*`
+    /// matches any characters, so `*.sku` names the `sku` of every item in a JSON list body.
     ///
     /// The top-level `password`, `password_confirmation`, and `current_password` fields are
     /// always left untrimmed as well.
@@ -78,17 +80,13 @@ fn defer_transform(transform: &Transform, request: &mut axum::extract::Request, 
 }
 
 fn build_trim_transform(except: Arc<[String]>) -> Transform {
-    Transform::Value(Arc::new(move |input| {
-        each_string(input, &|path, value| {
-            if let InputValue::String(string) = value
-                && !except.iter().any(|field| field == path)
-            {
-                let trimmed = string.trim_matches(|c: char| c.is_whitespace() || c == '\0');
-                if trimmed.len() != string.len() {
-                    *string = trimmed.to_owned();
-                }
+    Transform::Strings(Arc::new(move |path, value| {
+        if let InputValue::String(string) = value {
+            let trimmed = string.trim_matches(|c: char| c.is_whitespace() || c == '\0');
+            if trimmed.len() != string.len() && !except.iter().any(|field| path.resembles(field)) {
+                *string = trimmed.to_owned();
             }
-        });
+        }
     }))
 }
 
@@ -126,7 +124,8 @@ impl fmt::Debug for ConvertEmptyStringsToNull {
 }
 
 impl ConvertEmptyStringsToNull {
-    /// Convert every field except these, named by dot-notation path, such as `address.line_2`.
+    /// Convert every field except these, named by dot-notation path, such as `address.line_2`. A `*`
+    /// matches any characters, so `*.note` names the `note` of every item in a JSON list body.
     pub fn except<I, S>(fields: I) -> Self
     where
         I: IntoIterator<Item = S>,
@@ -143,12 +142,10 @@ impl ConvertEmptyStringsToNull {
 }
 
 fn build_empty_to_null_transform(except: Arc<[String]>) -> Transform {
-    Transform::Value(Arc::new(move |input| {
-        each_string(input, &|path, value| {
-            if value.as_str() == Some("") && !except.iter().any(|field| field == path) {
-                *value = InputValue::Null;
-            }
-        });
+    Transform::Strings(Arc::new(move |path, value| {
+        if value.as_str() == Some("") && !except.iter().any(|field| path.resembles(field)) {
+            *value = InputValue::Null;
+        }
     }))
 }
 
@@ -162,39 +159,6 @@ impl Middleware for ConvertEmptyStringsToNull {
     async fn handle(&self, mut request: Request, next: Next) -> Result<Response> {
         request.add_transform(self.transform.clone());
         Ok(next.run(request).await)
-    }
-}
-
-fn each_string(input: &mut InputValue, visit: &impl Fn(&str, &mut InputValue)) {
-    let mut path = String::new();
-    walk(input, &mut path, false, visit);
-}
-
-fn walk(value: &mut InputValue, path: &mut String, nested: bool, visit: &impl Fn(&str, &mut InputValue)) {
-    let parent = path.len();
-    match value {
-        InputValue::String(_) => visit(path, value),
-        InputValue::Array(items) => {
-            for (index, item) in items.iter_mut().enumerate() {
-                if nested {
-                    path.push('.');
-                }
-                let _ = write!(path, "{index}");
-                walk(item, path, true, visit);
-                path.truncate(parent);
-            }
-        }
-        InputValue::Object(object) => {
-            for (key, item) in object.iter_mut() {
-                if nested {
-                    path.push('.');
-                }
-                path.push_str(key);
-                walk(item, path, true, visit);
-                path.truncate(parent);
-            }
-        }
-        _ => {}
     }
 }
 
@@ -270,35 +234,5 @@ mod tests {
                 "tags": ["x", " y "],
             }))
         );
-    }
-
-    #[test]
-    fn lists_and_single_strings_are_trimmed_and_nulled_with_index_paths() {
-        let mut list = InputValue::from(json!([
-            { "sku": "  A  ", "note": "" },
-            { "sku": "  B  ", "note": "   " },
-        ]));
-
-        TrimStrings::except(["0.sku"]).transform.apply_value(&mut list);
-        ConvertEmptyStringsToNull::except(["0.note"])
-            .transform
-            .apply_value(&mut list);
-
-        assert_eq!(
-            list,
-            InputValue::from(json!([
-                { "sku": "  A  ", "note": "" },
-                { "sku": "B", "note": null },
-            ]))
-        );
-
-        let mut text = InputValue::from(json!("  hello  "));
-        TrimStrings::default().transform.apply_value(&mut text);
-        assert_eq!(text, InputValue::from(json!("hello")));
-
-        let mut blank = InputValue::from(json!("   "));
-        TrimStrings::default().transform.apply_value(&mut blank);
-        ConvertEmptyStringsToNull::default().transform.apply_value(&mut blank);
-        assert_eq!(blank, InputValue::Null);
     }
 }

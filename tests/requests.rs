@@ -477,7 +477,7 @@ mod bodies {
     }
 
     #[tokio::test]
-    async fn json_list_transforms_respect_except_and_ignore_object_only_transforms() {
+    async fn json_list_transforms_respect_except_paths_and_ignore_object_only_transforms() {
         struct AddSource;
 
         impl Middleware for AddSource {
@@ -492,7 +492,7 @@ mod bodies {
         let app = Application::configure()
             .replace_env(Env::default())
             .with_middleware(|middleware, _| {
-                middleware.replace(laravel::http::middleware::TrimStrings::except(["0.sku"]));
+                middleware.replace(laravel::http::middleware::TrimStrings::except(["0.sku", "*.note"]));
             })
             .with_routing(|routing, _| {
                 routing.api(|route: &mut Router| {
@@ -513,7 +513,7 @@ mod bodies {
             ]))
             .await
             .assert_ok()
-            .assert_see(r#"[Item { sku: "  A  ", note: None }, Item { sku: "B", note: Some("hi") }]"#);
+            .assert_see(r#"[Item { sku: "  A  ", note: None }, Item { sku: "B", note: Some("  hi  ") }]"#);
     }
 
     #[tokio::test]

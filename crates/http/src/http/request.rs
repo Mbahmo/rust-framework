@@ -823,11 +823,7 @@ impl Request {
 
     /// The query string's parameters alone, with the request's input transforms applied.
     pub(crate) fn query_input(&self) -> InputObject {
-        let mut query = self
-            .uri()
-            .query()
-            .map(|query| input::from_json_map(input::parse_form(query)))
-            .unwrap_or_default();
+        let mut query = input::from_json_map(self.uri().query().map(input::parse_form).unwrap_or_default());
         if let Some(transforms) = Transforms::of(&self.parts.extensions) {
             transforms.apply_input(&mut query);
         }
