@@ -1,5 +1,8 @@
 use std::sync::{Arc, Mutex};
 
+use base64::Engine as _;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+
 use laravel::config::database::ConnectionConfig;
 use laravel::db::{self, col, values};
 use laravel::http::Json;
@@ -615,6 +618,22 @@ async fn cursor_contract(app: Application) -> laravel::Result<()> {
         assert_eq!(start.previous_cursor(), None);
         assert!(start.next_cursor().is_some());
 
+        // A forged cursor may hold values its columns can't compare with. Where the database
+        // refuses one, the cursor reads as the first page, and the query never fails...
+        let postgres = db::default_connection()?.driver_name() == "PostgreSQL";
+        for forged in [
+            json!({ "published_at": "soon", "id": 3, "_pointsToNextItems": true }),
+            json!({ "published_at": { "timestamp": "2026-01-03T09:00:00Z" }, "id": "x", "_pointsToNextItems": true }),
+            json!({ "published_at": 5, "id": 3, "_pointsToNextItems": false }),
+        ] {
+            let cursor = URL_SAFE_NO_PAD.encode(forged.to_string());
+            let page = headlines().cursor_paginate::<Headline>(2).cursor(&cursor).await?;
+            if postgres {
+                assert_eq!(titles_of(&page, title), ["E", "D"], "{forged}");
+                assert!(page.on_first_page(), "{forged}");
+            }
+        }
+
         let articles = Article::query().with(Article::author).cursor_paginate(3).await?;
         let rest = Article::query()
             .with(Article::author)
@@ -773,12 +792,18 @@ async fn a_cursor_page_reads_its_cursor_from_the_request_and_ignores_rows_added_
     )));
     assert!(second["prev_page_url"].as_str().unwrap().contains("tag=rust&cursor="));
 
-    // A cursor without every ordered column, or with a NULL in one, can't place a row...
+    // A cursor without every ordered column, or with a NULL in one, can't place a row, and
+    // neither can one holding an ID too large to bind...
+    let too_large = URL_SAFE_NO_PAD.encode(
+        json!({ "articles.published_at": "2026-01-03T09:00:00+00:00", "articles.id": u64::MAX, "_pointsToNextItems": true })
+            .to_string(),
+    );
     for cursor in [
         "",
         "nonsense",
         "eyJpZCI6MX0",
         "eyJwdWJsaXNoZWRfYXQiOm51bGwsImlkIjozLCJfcG9pbnRzVG9OZXh0SXRlbXMiOnRydWV9",
+        &too_large,
     ] {
         let page = app.get(format!("/articles?cursor={cursor}")).await.assert_ok().json();
         assert_eq!(titles(&page), ["F", "E"], "cursor={cursor}");

@@ -293,6 +293,7 @@ impl<M: Model> Builder<M> {
             query,
             per_page,
             move |page| {
+                let store = Arc::clone(&store);
                 Box::pin(async move {
                     let prepared = prepared_rows(&page, location)?;
                     *store.lock().unwrap_or_else(PoisonError::into_inner) = Some(prepared.plan);

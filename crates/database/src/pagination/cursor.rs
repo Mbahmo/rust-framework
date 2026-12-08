@@ -10,7 +10,7 @@ use serde::{Serialize, Serializer};
 use serde_json::{Map, Value as Json};
 
 use super::{Paginate, Urls, pending};
-use crate::db::Value;
+use crate::db::{DatabaseError, Value};
 use crate::error::ErrorInternals as _;
 
 /// URL-safe base64 that writes no padding and reads a cursor with or without it.
@@ -243,6 +243,23 @@ impl Cursor {
     }
 }
 
+/// Whether the database refused a bound value, such as a number too large to bind or text that
+/// isn't a timestamp, rather than failing in a way the first page would fail too.
+fn rejects_value(error: &crate::Error) -> bool {
+    match error.downcast_ref::<DatabaseError>() {
+        Some(DatabaseError::Encode(_)) => true,
+        // SQLSTATE class 22 is a data exception, 42883 and 42804 compare mismatched types, and
+        // MySQL reports an incorrect value under `HY000`...
+        Some(DatabaseError::Database(error)) => {
+            matches!(error.mysql_errno, Some(1292 | 1366 | 1525))
+                || error.code.as_deref().is_some_and(|code| {
+                    code.len() == 5 && (code.starts_with("22") || code == "42883" || code == "42804")
+                })
+        }
+        _ => false,
+    }
+}
+
 /// `value` as JSON, with each type JSON lacks under a key that names it.
 fn to_json(value: &Value<'static>) -> Json {
     let tagged = |tag: &str, value: String| Json::Object(Map::from_iter([(tag.to_owned(), Json::String(value))]));
@@ -308,7 +325,7 @@ pub(crate) fn cursor_paginate<M, T, R, F>(
 where
     M: 'static,
     T: Send + 'static,
-    R: FnOnce(crate::db::Builder<M>) -> futures_util::future::BoxFuture<'static, crate::Result<Vec<crate::db::Row>>>
+    R: Fn(crate::db::Builder<M>) -> futures_util::future::BoxFuture<'static, crate::Result<Vec<crate::db::Row>>>
         + Send
         + 'static,
     F: FnOnce(Vec<crate::db::Row>) -> futures_util::future::BoxFuture<'static, crate::Result<Vec<T>>> + Send + 'static,
@@ -323,12 +340,21 @@ where
                 order.position = query.page_key_position(&order.expr).await?;
             }
             // A cursor from another ordering can't place a row, so it reads as the first page...
-            let cursor = cursor.filter(|cursor| orders.iter().all(|order| cursor.value(&order.key).is_some()));
-            let requested = requested.filter(|_| cursor.is_some());
-            let backwards = cursor.as_ref().is_some_and(|cursor| !cursor.points_to_next);
+            let mut cursor = cursor.filter(|cursor| orders.iter().all(|order| cursor.value(&order.key).is_some()));
+            let mut requested = requested.filter(|_| cursor.is_some());
+            let mut backwards = cursor.as_ref().is_some_and(|cursor| !cursor.points_to_next);
+            let first_page = cursor.is_some().then(|| query.clone());
             let page = query::page(query, &orders, cursor.as_ref(), backwards, per_page);
 
-            let mut rows = rows(page).await?;
+            let mut rows = match (rows(page).await, first_page) {
+                // A cursor names its values' types itself, so a forged one may hold a value the
+                // database can't compare with its column, such as text for an integer...
+                (Err(error), Some(query)) if rejects_value(&error) => {
+                    (cursor, requested, backwards) = (None, None, false);
+                    rows(query::page(query, &orders, None, false, per_page)).await?
+                }
+                (rows, _) => rows?,
+            };
             query::check_not_null(&rows, &orders).map_err(|error| error.at(location))?;
             let has_more = rows.len() as u64 > per_page;
             rows.truncate(usize::try_from(per_page).unwrap_or(usize::MAX));
