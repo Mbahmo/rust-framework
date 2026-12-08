@@ -374,8 +374,11 @@ impl Run {
     /// the name was already used, or an unnamed sleep overlaps another operation.
     fn reach(&self, kind: Kind, name: &str, unnamed_sleep: bool) -> Result<Option<Entry>> {
         let mut state = self.state();
-        if let Some(Ending::Broken(error)) = &state.ending {
-            return Err(error.clone());
+        match &state.ending {
+            Some(Ending::Broken(error)) => return Err(error.clone()),
+            // A cancelled run starts nothing after the operation that was running.
+            Some(Ending::Lost) => return Err(lost_lease()),
+            _ => {}
         }
         let overlaps = if unnamed_sleep {
             state.active > 0 || state.suspended
@@ -435,7 +438,7 @@ impl Run {
     fn end(&self, ending: Ending) -> Error {
         let error = match &ending {
             Ending::Broken(error) | Ending::Store(error) => error.clone(),
-            Ending::Lost => crate::error::fail("the workflow advance lost its lease"),
+            Ending::Lost => lost_lease(),
         };
         self.state().ending.get_or_insert(ending);
 
@@ -657,6 +660,10 @@ where
             }
         }
     }
+}
+
+fn lost_lease() -> Error {
+    crate::error::fail("the workflow advance lost its lease")
 }
 
 /// The wait before the retry after `tries` tries: the last delay repeats once the list runs out.

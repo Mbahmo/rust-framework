@@ -20,7 +20,7 @@ use super::events::{RunCancelled, RunCompleted, RunFailed};
 use super::registration::__Registration;
 use super::run::{Ending, Run};
 use super::store::{Claim, Lease, Outcome, RunRecord};
-use super::{Manager, RunId};
+use super::{Manager, RunId, Status};
 use crate::context::{Context, Internals};
 use crate::errors::panic;
 use crate::queue::{Attempt, Job, JobOptions, QueueManager, QueueManagerInternals as _};
@@ -133,7 +133,7 @@ async fn advance_claimed(
         Err(error) => return fail(&*store, &record, &lease, Some(registration), error).await,
     };
 
-    let Some(driven) = renewing(&*store, id, &lease, drive(&run, handle)).await else {
+    let Some(driven) = renewing(&*store, &run, &lease, drive(&run, handle)).await else {
         return Ok(Advanced::Lost);
     };
     let mut ending = run.state().ending.take();
@@ -259,7 +259,10 @@ async fn emit<E: Send + Sync + 'static>(event: E) {
 }
 
 /// Run `future`, renewing the run's lease until it finishes or the lease is lost.
-async fn renewing<F: Future>(store: &dyn ErasedStore, id: RunId, lease: &Lease, future: F) -> Option<F::Output> {
+///
+/// When the run was cancelled, the operation that's running finishes, but none starts after it.
+/// When another worker claimed the run, it runs that operation again, so `future` stops at once.
+async fn renewing<F: Future>(store: &dyn ErasedStore, run: &Run, lease: &Lease, future: F) -> Option<F::Output> {
     let mut future = pin!(future);
     let period = LEASE / 3;
     let mut renewals = tokio::time::interval_at(tokio::time::Instant::now() + period, period);
@@ -267,9 +270,16 @@ async fn renewing<F: Future>(store: &dyn ErasedStore, id: RunId, lease: &Lease, 
         tokio::select! {
             output = &mut future => return Some(output),
             _ = renewals.tick() => {
-                match store.renew(id, lease, LEASE).await {
+                match store.renew(run.id(), lease, LEASE).await {
                     Ok(true) => {}
-                    Ok(false) => return None,
+                    Ok(false) => {
+                        run.state().ending.get_or_insert(Ending::Lost);
+                        let cancelled = matches!(
+                            store.find(run.id()).await,
+                            Ok(Some(record)) if record.status == Status::Cancelled
+                        );
+                        return if cancelled { Some(future.await) } else { None };
+                    }
                     Err(error) => Context::expect("a workflow advance").report(error),
                 }
             }
