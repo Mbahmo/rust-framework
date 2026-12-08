@@ -74,8 +74,8 @@ impl AnyFlag {
 
     /// Whether the flag has a rich value, `Option<T>`, which `activate_with` stores.
     ///
-    /// A flag that isn't rich is a `bool`, which `activate` stores. An external flag isn't rich,
-    /// and takes either method.
+    /// A flag that isn't rich is a `bool`, which `activate` stores, or `activate_with` with `true`.
+    /// An external flag isn't rich, and takes either method.
     #[must_use]
     pub const fn is_rich(&self) -> bool {
         match &self.0 {
