@@ -662,9 +662,10 @@ fn compile_host<B: BoundaryLayer>(
 
     // A `GET` route also answers `HEAD`. When other routes take `HEAD` themselves, the `GET` paths
     // join their tree, so the most specific path wins for `HEAD` as it does for `GET`...
-    if let Some(get) = by_method.get(&Method::GET).cloned()
-        && let Some(head) = by_method.get_mut(&Method::HEAD)
+    if by_method.contains_key(&Method::HEAD)
+        && let Some(get) = by_method.get(&Method::GET).cloned()
     {
+        let head = by_method.get_mut(&Method::HEAD).expect("HEAD routes exist");
         for (path, index) in get {
             head.entry(path).or_insert(index);
         }

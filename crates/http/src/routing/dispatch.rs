@@ -20,6 +20,18 @@ pub(super) struct HostRoutes {
     pub(super) fallback: MethodRouter,
 }
 
+impl HostRoutes {
+    fn match_method(&self, method: &Method, path: &str) -> Option<(usize, &axum::Router)> {
+        let lookup = |target: &Method| {
+            let entry = self.methods.iter().find(|entry| entry.method == *target)?;
+            let matched = entry.paths.at(path).ok()?;
+            Some((matched.value.order, &entry.router))
+        };
+
+        lookup(method).or_else(|| (method == Method::HEAD).then(|| lookup(&Method::GET)).flatten())
+    }
+}
+
 /// One method's routes, matched apart from other methods' so that a static path on one method
 /// can't hide a parameter on another.
 pub(super) struct MethodRoutes {
@@ -57,19 +69,10 @@ async fn dispatch(mut request: Request, routes: Arc<Vec<HostRoutes>>) -> Result<
 
     let mut selected = None;
     for (routes, params) in hosts() {
-        for entry in &routes.methods {
-            let head_as_get = if entry.method == method {
-                false
-            } else if method == Method::HEAD && entry.method == Method::GET {
-                true
-            } else {
-                continue;
-            };
-            if let Ok(matched) = entry.paths.at(path) {
-                let priority = (routes.domain.is_none(), head_as_get, matched.value.order);
-                if selected.as_ref().is_none_or(|(current, _, _)| priority < *current) {
-                    selected = Some((priority, &entry.router, params.clone()));
-                }
+        if let Some((order, router)) = routes.match_method(method, path) {
+            let priority = (routes.domain.is_none(), order);
+            if selected.as_ref().is_none_or(|(current, _, _)| priority < *current) {
+                selected = Some((priority, router, params));
             }
         }
     }
