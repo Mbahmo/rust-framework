@@ -136,18 +136,21 @@ async fn advance_claimed(
     let Some(driven) = renewing(&*store, &run, &lease, drive(&run, handle)).await else {
         return Ok(Advanced::Lost);
     };
-    let mut ending = run.state().ending.take();
+    let mut driven = match run.state().ending.take() {
+        Some(ending) => Driven::Ended(ending),
+        None => driven,
+    };
     let now = now();
     let attributes = run.attributes();
-    if attributes != record.attributes && !matches!(ending, Some(Ending::Store(_) | Ending::Lost)) {
+    if attributes != record.attributes && !matches!(driven, Driven::Ended(Ending::Store(_) | Ending::Lost)) {
         match store.set_attributes(id, &lease, attributes).await {
             Ok(true) => {}
-            Ok(false) => ending = Some(Ending::Lost),
-            Err(error) => ending = Some(Ending::Store(error)),
+            Ok(false) => driven = Driven::Ended(Ending::Lost),
+            Err(error) => driven = Driven::Ended(Ending::Store(error)),
         }
     }
-    match (ending, driven) {
-        (Some(Ending::Store(error)), _) => {
+    match driven {
+        Driven::Ended(Ending::Store(error)) => {
             // Give up the lease, so the queue's retry of this advance can take the run...
             let _ = store
                 .release(id, &lease, Outcome::Waiting { wake_at: Some(now) }, now)
@@ -155,11 +158,11 @@ async fn advance_claimed(
 
             Err(error)
         }
-        (Some(Ending::Lost), _) | (None, Driven::Ended) => Ok(Advanced::Lost),
-        (Some(Ending::Broken(error)), _) | (None, Driven::Returned(Err(error))) => {
+        Driven::Ended(Ending::Lost) => Ok(Advanced::Lost),
+        Driven::Ended(Ending::Broken(error)) | Driven::Returned(Err(error)) => {
             fail(&*store, &record, &lease, Some(registration), error).await
         }
-        (None, Driven::Returned(Ok(output))) => {
+        Driven::Returned(Ok(output)) => {
             if !store.release(id, &lease, Outcome::Completed { output }, now).await? {
                 return Ok(Advanced::Lost);
             }
@@ -171,7 +174,7 @@ async fn advance_claimed(
 
             Ok(Advanced::Completed)
         }
-        (None, Driven::Suspended(wake_at)) => {
+        Driven::Suspended(wake_at) => {
             if !store.release(id, &lease, Outcome::Waiting { wake_at }, now).await? {
                 return Ok(Advanced::Lost);
             }
@@ -186,7 +189,7 @@ async fn advance_claimed(
                 queue: record.queue,
             })
         }
-        (None, Driven::Outside) => {
+        Driven::Outside => {
             let after = run.passed().map_or_else(
                 || "before its first operation".to_owned(),
                 |passed| format!("after the {passed}"),
@@ -300,8 +303,8 @@ enum Driven {
     Returned(Result<String>),
     /// Every operation `handle` waits on suspended the run.
     Suspended(Option<Timestamp>),
-    /// An operation halted the advance because the lease was lost or a store write failed.
-    Ended,
+    /// The advance ended because a rule failed, the lease was lost, or a store write failed.
+    Ended(Ending),
     /// `handle` waits on something that is neither an operation nor ready.
     Outside,
 }
@@ -320,7 +323,7 @@ fn drive<'a>(run: &'a Run, mut handle: BoxFuture<'static, Result<String>>) -> im
                 return Poll::Ready(Driven::Returned(output));
             }
 
-            let state = run.state();
+            let mut state = run.state();
             if state.is_busy() {
                 return Poll::Pending;
             }
@@ -329,8 +332,8 @@ fn drive<'a>(run: &'a Run, mut handle: BoxFuture<'static, Result<String>>) -> im
                 continue;
             }
 
-            return Poll::Ready(if state.ending.is_some() {
-                Driven::Ended
+            return Poll::Ready(if let Some(ending) = state.ending.take() {
+                Driven::Ended(ending)
             } else if let Some(wake_at) = state.suspension() {
                 Driven::Suspended(wake_at)
             } else {

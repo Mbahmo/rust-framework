@@ -506,13 +506,21 @@ impl Active<'_> {
         let Some(run) = self.0 else {
             return std::future::pending().await;
         };
-        if run.state().is_halted() {
+        if matches!(run.state().ending, Some(Ending::Lost)) {
             self.deactivate();
             return std::future::pending().await;
         }
         let written = run.store.record(run.id, &run.lease, entry.clone()).await;
         self.leased(written).await;
-        run.state().journal.insert((entry.kind, entry.name.clone()), entry);
+        let halted = {
+            let mut state = run.state();
+            state.journal.insert((entry.kind, entry.name.clone()), entry);
+            state.is_halted()
+        };
+        if halted {
+            self.deactivate();
+            std::future::pending().await
+        }
     }
 
     /// Check a write under the run's lease. Halts the advance when the store failed or the advance
