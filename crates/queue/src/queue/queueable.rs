@@ -539,6 +539,14 @@ pub fn restore_error(kind: &str, name: &str, error: crate::Error) -> crate::Erro
     }
 }
 
+/// Whether a restore failed for good, because a model's row is gone or the payload doesn't decode,
+/// rather than because a query failed and a retry may succeed.
+#[doc(hidden)]
+#[must_use]
+pub fn is_unrestorable(error: &crate::Error) -> bool {
+    error.is::<MissingModels>() || error.is::<Undecodable>()
+}
+
 /// Encode `value` for a payload, naming the job, listener or callback when it fails, and record
 /// its models in `rows`.
 ///

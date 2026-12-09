@@ -78,7 +78,7 @@ pub use self::middleware::{IntoMiddleware, Middleware, MiddlewareGroup, Next};
 pub use self::payload::{Outcome, Payload, Place, Ran};
 pub use self::queueable::{MissingModels, Queueable};
 #[doc(hidden)]
-pub use self::queueable::{restore_error, store as store_queueable};
+pub use self::queueable::{is_unrestorable, restore_error, store as store_queueable};
 
 /// What `#[derive(Queueable)]` expands to.
 #[doc(hidden)]

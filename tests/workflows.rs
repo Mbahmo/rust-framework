@@ -1356,6 +1356,94 @@ async fn a_purged_run_keeps_its_outline_and_loses_its_data() {
 }
 
 #[cfg(feature = "database-sqlite")]
+mod reloading_models {
+    use futures_util::FutureExt as _;
+    use laravel::Application;
+    use laravel::config::database::ConnectionConfig;
+    use laravel::db;
+    use laravel::model::create;
+    use laravel::queue::Queueable;
+    use laravel::testing::RunsWorkflows;
+    use laravel::time::ToSpan;
+    use laravel::workflow::{Run, workflow};
+
+    use crate::queue_models::User;
+    use crate::support::TempDir;
+
+    #[derive(Queueable)]
+    struct Greet {
+        user: User,
+    }
+
+    #[workflow(name = "users.greet")]
+    impl Greet {
+        async fn handle(self, run: &Run) -> laravel::Result<String> {
+            run.sleep(1.days()).await?;
+
+            Ok(format!("hello {}", self.user.name))
+        }
+    }
+
+    async fn statement(app: &Application, sql: &'static str) {
+        app.scope(async || {
+            db::default_connection()?
+                .query(db::AssertSqlSafe(sql))
+                .statement()
+                .await
+        })
+        .await
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_query_that_fails_while_reloading_a_model_field_retries_the_advance() {
+        let directory = TempDir::new("workflow-reloading-models");
+        let url = format!("sqlite://{}?mode=rwc", directory.join("models.sqlite").display());
+        let app = Application::configure()
+            .for_testing(env!("CARGO_MANIFEST_DIR"))
+            .with_config(move |config, _| {
+                config.database.default = "primary".into();
+                config
+                    .database
+                    .connections
+                    .insert("primary".into(), ConnectionConfig::new(url));
+            })
+            .create();
+        statement(
+            &app,
+            "CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT NOT NULL, email TEXT NOT NULL)",
+        )
+        .await;
+        let user = app
+            .scope(async || {
+                create!(User {
+                    name: "Taylor",
+                    email: "taylor@laravel.com"
+                })
+                .await
+            })
+            .await
+            .unwrap();
+
+        let run = app.workflow(Greet { user }).await;
+        run.assert_sleeping();
+
+        // The table is briefly unreachable when the run wakes, as during a failover.
+        statement(&app, "ALTER TABLE users RENAME TO users_moved").await;
+        app.travel(1.days());
+        let advanced = std::panic::AssertUnwindSafe(run.advance()).catch_unwind().await;
+        assert!(
+            advanced.is_err(),
+            "the failed query should fail the advance, so the queue retries it"
+        );
+
+        statement(&app, "ALTER TABLE users_moved RENAME TO users").await;
+        run.advance().await;
+        run.assert_completed_with("hello Taylor");
+    }
+}
+
+#[cfg(feature = "database-sqlite")]
 mod database {
     use laravel::Application;
     use laravel::config::database::ConnectionConfig as DatabaseConnection;

@@ -148,6 +148,16 @@ async fn advance_claimed(
     ));
     let handle = match registration.advance(input, Arc::clone(&run)).await {
         Ok(handle) => handle,
+        // A query failed while reloading model fields: give up the lease, so the queue's retry can
+        // take the run, as it retries a queued job whose restore failed the same way.
+        Err(error) if !crate::queue::is_unrestorable(&error) => {
+            let now = now();
+            let _ = store
+                .release(id, &lease, Outcome::Waiting { wake_at: Some(now) }, now)
+                .await;
+
+            return Err(error);
+        }
         Err(error) => return fail(&*store, &record, &lease, Some(registration), error).await,
     };
 

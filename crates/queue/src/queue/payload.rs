@@ -11,7 +11,7 @@ use super::batch::{self, BatchChanges, BatchId, Ended};
 use super::chain::{Chain, EncodedJob};
 use super::fake::Dispatched;
 use super::job::__Registration;
-use super::queueable::{MissingModels, Undecodable};
+use super::queueable::{MissingModels, is_unrestorable};
 use super::{Attempt, JobId};
 use crate::context::{Context, Internals, Values};
 use crate::errors::panic;
@@ -360,10 +360,6 @@ fn unrestorable(registered: &__Registration, error: Error) -> Outcome {
     let retry = !is_unrestorable(&error);
 
     Outcome::Failed { error, retry }
-}
-
-fn is_unrestorable(error: &Error) -> bool {
-    error.is::<MissingModels>() || error.is::<Undecodable>()
 }
 
 #[derive(Debug)]
