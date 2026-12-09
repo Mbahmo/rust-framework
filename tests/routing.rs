@@ -1435,6 +1435,34 @@ async fn each_method_matches_its_own_paths() {
 }
 
 #[tokio::test]
+async fn head_reaches_the_route_that_get_reaches() {
+    let app = configure(|route| {
+        route.get("/blog/feed", || async { "feed" });
+        route.redirect("/blog/{slug}", "/posts/{slug}");
+        route.get("/hooks/status", || async { "status" });
+        route.any("/hooks/{provider}", || async { laravel::prelude::StatusCode::ACCEPTED });
+        // The `GET` path's parameter can't share the `HEAD` tree with `{name}`...
+        route.get("/files/{id}/download", || async { "download" });
+        route.on(&[Method::HEAD, Method::POST], "/files/{name}", || async {
+            laravel::prelude::StatusCode::ACCEPTED
+        });
+    })
+    .create();
+
+    app.get("/blog/feed").await.assert_ok().assert_see("feed");
+    app.request(Method::HEAD, "/blog/feed").await.assert_ok();
+    app.request(Method::HEAD, "/blog/hello").await.assert_status(302);
+
+    app.get("/hooks/status").await.assert_ok().assert_see("status");
+    app.request(Method::HEAD, "/hooks/status").await.assert_ok();
+    app.request(Method::HEAD, "/hooks/github").await.assert_status(202);
+
+    // ...so `HEAD` still reaches it through the `GET` tree.
+    app.request(Method::HEAD, "/files/7/download").await.assert_ok();
+    app.request(Method::HEAD, "/files/report").await.assert_status(202);
+}
+
+#[tokio::test]
 async fn each_method_matches_its_own_paths_across_domains_and_api_routes() {
     let app = Application::configure()
         .replace_env(Env::from_iter([("APP_ENV", "testing")]))

@@ -660,19 +660,36 @@ fn compile_host<B: BoundaryLayer>(
         }
     }
 
+    // A `GET` route also answers `HEAD`. When other routes take `HEAD` themselves, the `GET` paths
+    // join their tree, so the most specific path wins for `HEAD` as it does for `GET`...
+    if let Some(get) = by_method.get(&Method::GET).cloned()
+        && let Some(head) = by_method.get_mut(&Method::HEAD)
+    {
+        for (path, index) in get {
+            head.entry(path).or_insert(index);
+        }
+    }
+
     let mut trees = Vec::new();
-    for by_path in by_method.values() {
+    for (method, by_path) in &mut by_method {
         let mut tree = matchit::Router::new();
-        for (path, &index) in by_path {
+        by_path.retain(|path, &mut index| {
             let (order, route) = &routes.routes[index];
             let api = (route.group == Some(Group::Api)).then(|| identity(route));
-            if let Err(error) = tree.insert(path, super::dispatch::RouteMatch { order: *order, api }) {
-                let problem = format!("`{}` ({}) can't be registered: {error}", route.uri, route.target);
-                if !problems.contains(&problem) {
-                    problems.push(problem);
-                }
+            let Err(error) = tree.insert(path.as_str(), super::dispatch::RouteMatch { order: *order, api }) else {
+                return true;
+            };
+            // A `GET` path that conflicts with a `HEAD` route's parameters still answers `HEAD`
+            // through the `GET` tree.
+            if **method == Method::HEAD && !route.methods.contains(&Method::HEAD) {
+                return false;
             }
-        }
+            let problem = format!("`{}` ({}) can't be registered: {error}", route.uri, route.target);
+            if !problems.contains(&problem) {
+                problems.push(problem);
+            }
+            true
+        });
         trees.push(tree);
     }
 
