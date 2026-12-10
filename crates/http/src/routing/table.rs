@@ -660,21 +660,10 @@ fn compile_host<B: BoundaryLayer>(
         }
     }
 
-    // A `GET` route also answers `HEAD`. When other routes take `HEAD` themselves, the `GET` paths
-    // join their tree, so the most specific path wins for `HEAD` as it does for `GET`...
-    if by_method.contains_key(&Method::HEAD)
-        && let Some(get) = by_method.get(&Method::GET).cloned()
-    {
-        let head = by_method.get_mut(&Method::HEAD).expect("HEAD routes exist");
-        for (path, index) in get {
-            head.entry(path).or_insert(index);
-        }
-    }
-
     let mut trees = Vec::new();
-    for (method, by_path) in &mut by_method {
+    for by_path in by_method.values() {
         let mut tree = matchit::Router::new();
-        by_path.retain(|path, &mut index| {
+        for (path, &index) in by_path {
             let (order, route) = &routes.routes[index];
             let api = (route.group == Some(Group::Api)).then(|| identity(route));
             let matched = super::dispatch::RouteMatch {
@@ -682,21 +671,13 @@ fn compile_host<B: BoundaryLayer>(
                 pattern: path.as_str().into(),
                 api,
             };
-            let Err(error) = tree.insert(path.as_str(), matched) else {
-                return true;
-            };
-            // A `GET` path that clashes with a `HEAD` route, such as `/files/{id}/download` beside
-            // `/files/{*rest}`, stays out of the `HEAD` tree, and `HEAD` reaches it through the `GET`
-            // tree when it's the more specific match.
-            if **method == Method::HEAD && !route.methods.contains(&Method::HEAD) {
-                return false;
+            if let Err(error) = tree.insert(path, matched) {
+                let problem = format!("`{}` ({}) can't be registered: {error}", route.uri, route.target);
+                if !problems.contains(&problem) {
+                    problems.push(problem);
+                }
             }
-            let problem = format!("`{}` ({}) can't be registered: {error}", route.uri, route.target);
-            if !problems.contains(&problem) {
-                problems.push(problem);
-            }
-            true
-        });
+        }
         trees.push(tree);
     }
 

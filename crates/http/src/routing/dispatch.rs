@@ -32,10 +32,10 @@ impl HostRoutes {
         if *method != Method::HEAD {
             return found.map(|(matched, router)| (matched.order, router));
         }
-        // A `GET` path that clashed with a `HEAD` route was left out of the `HEAD` tree, so it still
-        // wins here when it's the more specific of the two.
+
+        // A `GET` route also answers `HEAD`, so compare both trees and keep `HEAD` on a tie...
         let (matched, router) = match (found, lookup(&Method::GET)) {
-            (Some(head), Some(get)) if specificity(&get.0.pattern) > specificity(&head.0.pattern) => get,
+            (Some(head), Some(get)) if is_more_specific(&get.0.pattern, &head.0.pattern) => get,
             (Some(head), _) => head,
             (None, get) => get?,
         };
@@ -44,21 +44,15 @@ impl HostRoutes {
     }
 }
 
-/// How specific a route's path is, segment by segment, ranked as `matchit` ranks them: static text
-/// over a parameter over a catch-all.
-fn specificity(pattern: &str) -> Vec<u8> {
-    pattern
-        .split('/')
-        .map(|segment| {
-            if segment.starts_with("{*") {
-                0
-            } else if segment.contains('{') {
-                1
-            } else {
-                2
-            }
-        })
-        .collect()
+/// Whether `left` outranks `right` in `matchit` for a path both patterns match: static segments
+/// beat wildcards, longer static prefixes beat shorter ones, and `{param}` beats `{*catchall}`.
+fn is_more_specific(left: &str, right: &str) -> bool {
+    let rank = |segment: &str| match segment.find('{') {
+        None => (usize::MAX, true),
+        Some(prefix) => (prefix, !segment[prefix + 1..].starts_with('*')),
+    };
+
+    left.split('/').map(rank).gt(right.split('/').map(rank))
 }
 
 /// One method's routes, matched apart from other methods' so that a static path on one method

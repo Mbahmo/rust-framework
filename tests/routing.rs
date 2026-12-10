@@ -1450,6 +1450,14 @@ async fn head_reaches_the_route_that_get_reaches() {
         route.on(&[Method::HEAD], "/archive/{year}", || async {
             laravel::prelude::StatusCode::ACCEPTED
         });
+        route.get("/reports/doc-{id}", || async { "doc" });
+        route.on(&[Method::HEAD], "/reports/doc-{*rest}", || async {
+            laravel::prelude::StatusCode::ACCEPTED
+        });
+        route.get("/docs/v2-{*rest}", || async { "v2" });
+        route.on(&[Method::HEAD], "/docs/{page}", || async {
+            laravel::prelude::StatusCode::ACCEPTED
+        });
     })
     .create();
 
@@ -1466,6 +1474,12 @@ async fn head_reaches_the_route_that_get_reaches() {
     app.request(Method::HEAD, "/files/7/preview").await.assert_status(202);
     app.request(Method::HEAD, "/archive/2026").await.assert_status(202);
     app.request(Method::HEAD, "/archive/2026/12").await.assert_ok();
+    app.request(Method::HEAD, "/reports/doc-7").await.assert_ok();
+    app.request(Method::HEAD, "/reports/doc-7/preview")
+        .await
+        .assert_status(202);
+    app.request(Method::HEAD, "/docs/v2-intro").await.assert_ok();
+    app.request(Method::HEAD, "/docs/v1-intro").await.assert_status(202);
 }
 
 #[tokio::test]
