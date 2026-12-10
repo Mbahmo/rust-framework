@@ -1395,18 +1395,32 @@ mod reloading_models {
         .unwrap();
     }
 
+    async fn user(app: &Application, name: &'static str) -> User {
+        app.scope(async || {
+            create!(User {
+                name,
+                email: "taylor@laravel.com"
+            })
+            .await
+        })
+        .await
+        .unwrap()
+    }
+
     #[tokio::test]
-    async fn a_query_that_fails_while_reloading_a_model_field_retries_the_advance() {
+    async fn an_unreachable_database_while_reloading_a_model_field_retries_the_advance() {
         let directory = TempDir::new("workflow-reloading-models");
         let url = format!("sqlite://{}?mode=rwc", directory.join("models.sqlite").display());
         let app = Application::configure()
             .for_testing(env!("CARGO_MANIFEST_DIR"))
             .with_config(move |config, _| {
                 config.database.default = "primary".into();
-                config
-                    .database
-                    .connections
-                    .insert("primary".into(), ConnectionConfig::new(url));
+                config.database.connections.insert(
+                    "primary".into(),
+                    ConnectionConfig::new(url)
+                        .max_connections(1)
+                        .acquire_timeout(1.seconds()),
+                );
             })
             .create();
         statement(
@@ -1414,32 +1428,37 @@ mod reloading_models {
             "CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT NOT NULL, email TEXT NOT NULL)",
         )
         .await;
-        let user = app
-            .scope(async || {
-                create!(User {
-                    name: "Taylor",
-                    email: "taylor@laravel.com"
-                })
-                .await
+
+        let run = app
+            .workflow(Greet {
+                user: user(&app, "Taylor").await,
             })
+            .await;
+        run.assert_sleeping();
+        app.travel(1.days());
+
+        // The pool has no connection to give when the run wakes, as while the database is down.
+        let held = app
+            .scope(async || db::default_connection()?.begin().await)
             .await
             .unwrap();
-
-        let run = app.workflow(Greet { user }).await;
-        run.assert_sleeping();
-
-        // The table is briefly unreachable when the run wakes, as during a failover.
-        statement(&app, "ALTER TABLE users RENAME TO users_moved").await;
-        app.travel(1.days());
         let advanced = std::panic::AssertUnwindSafe(run.advance()).catch_unwind().await;
-        assert!(
-            advanced.is_err(),
-            "the failed query should fail the advance, so the queue retries it"
-        );
+        assert!(advanced.is_err(), "the advance should fail, so the queue retries it");
+        drop(held);
 
-        statement(&app, "ALTER TABLE users_moved RENAME TO users").await;
         run.advance().await;
         run.assert_completed_with("hello Taylor");
+
+        // A query the database refuses fails the run for good, since a retry would never succeed.
+        let refused = app
+            .workflow(Greet {
+                user: user(&app, "Abigail").await,
+            })
+            .await;
+        statement(&app, "ALTER TABLE users RENAME TO users_moved").await;
+        app.travel(1.days());
+        refused.advance().await;
+        refused.assert_failed();
     }
 }
 

@@ -148,9 +148,9 @@ async fn advance_claimed(
     ));
     let handle = match registration.advance(input, Arc::clone(&run)).await {
         Ok(handle) => handle,
-        // A query failed while reloading model fields: give up the lease, so the queue's retry can
-        // take the run, as it retries a queued job whose restore failed the same way.
-        Err(error) if !crate::queue::is_unrestorable(&error) => {
+        // The database couldn't be reached to reload model fields: give up the lease, so the queue's
+        // retry can take the run once it's back.
+        Err(error) if is_unreachable(&error) => {
             let now = now();
             let _ = store
                 .release(id, &lease, Outcome::Waiting { wake_at: Some(now) }, now)
@@ -230,6 +230,25 @@ async fn advance_claimed(
 
             fail(&*store, &record, &lease, Some(registration), error).await
         }
+    }
+}
+
+/// Whether `error` means the database couldn't be reached, as when a connection breaks, a primary
+/// fails over, or the pool has no connection to give, rather than a query the database refused.
+/// `workflow:recover` queues a waiting run again, so only an error that clears on its own may
+/// leave the run waiting.
+fn is_unreachable(error: &Error) -> bool {
+    #[cfg(feature = "database")]
+    {
+        use crate::db::DatabaseError;
+
+        crate::db::is_lost_connection(error)
+            || matches!(error.downcast_ref::<DatabaseError>(), Some(DatabaseError::PoolTimedOut))
+    }
+    #[cfg(not(feature = "database"))]
+    {
+        let _ = error;
+        false
     }
 }
 
