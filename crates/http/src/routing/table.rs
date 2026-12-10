@@ -677,11 +677,17 @@ fn compile_host<B: BoundaryLayer>(
         by_path.retain(|path, &mut index| {
             let (order, route) = &routes.routes[index];
             let api = (route.group == Some(Group::Api)).then(|| identity(route));
-            let Err(error) = tree.insert(path.as_str(), super::dispatch::RouteMatch { order: *order, api }) else {
+            let matched = super::dispatch::RouteMatch {
+                order: *order,
+                pattern: path.as_str().into(),
+                api,
+            };
+            let Err(error) = tree.insert(path.as_str(), matched) else {
                 return true;
             };
-            // A `GET` path that conflicts with a `HEAD` route's parameters still answers `HEAD`
-            // through the `GET` tree.
+            // A `GET` path that clashes with a `HEAD` route, such as `/files/{id}/download` beside
+            // `/files/{*rest}`, stays out of the `HEAD` tree, and `HEAD` reaches it through the `GET`
+            // tree when it's the more specific match.
             if **method == Method::HEAD && !route.methods.contains(&Method::HEAD) {
                 return false;
             }

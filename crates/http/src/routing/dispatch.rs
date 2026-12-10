@@ -25,11 +25,40 @@ impl HostRoutes {
         let lookup = |target: &Method| {
             let entry = self.methods.iter().find(|entry| entry.method == *target)?;
             let matched = entry.paths.at(path).ok()?;
-            Some((matched.value.order, &entry.router))
+            Some((matched.value, &entry.router))
         };
 
-        lookup(method).or_else(|| (method == Method::HEAD).then(|| lookup(&Method::GET)).flatten())
+        let found = lookup(method);
+        if *method != Method::HEAD {
+            return found.map(|(matched, router)| (matched.order, router));
+        }
+        // A `GET` path that clashed with a `HEAD` route was left out of the `HEAD` tree, so it still
+        // wins here when it's the more specific of the two.
+        let (matched, router) = match (found, lookup(&Method::GET)) {
+            (Some(head), Some(get)) if specificity(&get.0.pattern) > specificity(&head.0.pattern) => get,
+            (Some(head), _) => head,
+            (None, get) => get?,
+        };
+
+        Some((matched.order, router))
     }
+}
+
+/// How specific a route's path is, segment by segment, ranked as `matchit` ranks them: static text
+/// over a parameter over a catch-all.
+fn specificity(pattern: &str) -> Vec<u8> {
+    pattern
+        .split('/')
+        .map(|segment| {
+            if segment.starts_with("{*") {
+                0
+            } else if segment.contains('{') {
+                1
+            } else {
+                2
+            }
+        })
+        .collect()
 }
 
 /// One method's routes, matched apart from other methods' so that a static path on one method
@@ -42,6 +71,8 @@ pub(super) struct MethodRoutes {
 
 pub(super) struct RouteMatch {
     pub(super) order: usize,
+    /// The path the route was registered with, such as `/posts/{post}`.
+    pub(super) pattern: Box<str>,
     /// The route, when it's an API route, so a `405` for its path renders as JSON.
     pub(super) api: Option<Arc<RouteIdentity>>,
 }

@@ -1441,9 +1441,13 @@ async fn head_reaches_the_route_that_get_reaches() {
         route.redirect("/blog/{slug}", "/posts/{slug}");
         route.get("/hooks/status", || async { "status" });
         route.any("/hooks/{provider}", || async { laravel::prelude::StatusCode::ACCEPTED });
-        // The `GET` path's parameter can't share the `HEAD` tree with `{name}`...
+        // These `GET` paths clash with the `HEAD` catch-all and parameter beside them...
         route.get("/files/{id}/download", || async { "download" });
-        route.on(&[Method::HEAD, Method::POST], "/files/{name}", || async {
+        route.on(&[Method::HEAD, Method::POST], "/files/{*rest}", || async {
+            laravel::prelude::StatusCode::ACCEPTED
+        });
+        route.get("/archive/{*path}", || async { "archive" });
+        route.on(&[Method::HEAD], "/archive/{year}", || async {
             laravel::prelude::StatusCode::ACCEPTED
         });
     })
@@ -1457,9 +1461,11 @@ async fn head_reaches_the_route_that_get_reaches() {
     app.request(Method::HEAD, "/hooks/status").await.assert_ok();
     app.request(Method::HEAD, "/hooks/github").await.assert_status(202);
 
-    // ...so `HEAD` still reaches it through the `GET` tree.
+    // ...so the app still starts, and `HEAD` takes whichever of the two is more specific.
     app.request(Method::HEAD, "/files/7/download").await.assert_ok();
-    app.request(Method::HEAD, "/files/report").await.assert_status(202);
+    app.request(Method::HEAD, "/files/7/preview").await.assert_status(202);
+    app.request(Method::HEAD, "/archive/2026").await.assert_status(202);
+    app.request(Method::HEAD, "/archive/2026/12").await.assert_ok();
 }
 
 #[tokio::test]
