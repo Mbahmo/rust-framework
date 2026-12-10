@@ -89,7 +89,7 @@ pub async fn send_reset_link(
 }
 ```
 
-When no user matches the email, `send_reset_link` sends nothing and returns the same outcome so the response never reveals whether an account exists. Keep your status message identical in both cases. Lowercase the email with `#[transform(lowercase)]`, as your login form does: PostgreSQL and SQLite compare text case-sensitively, so `Taylor@example.com` wouldn't find the account and would get no link. If the user requests another link within 60 seconds, `send_reset_link` skips sending; otherwise, the new link replaces the previous one.
+When no user matches the email, `send_reset_link` sends nothing and returns the same outcome so the response never reveals whether an account exists. Keep your status message identical in both cases. If the user requests another link within 60 seconds, `send_reset_link` skips sending; otherwise, the new link replaces the previous one.
 
 <a name="resetting-the-password"></a>
 ## Resetting the password
