@@ -302,7 +302,7 @@ pub struct Post {
 <a name="choosing-which-rows-are-searchable"></a>
 ### Choosing which rows are searchable
 
-By default, every row in the model's table is searchable. When only some rows should appear in search results (published posts and never drafts, for example), implement `indexed` on `Searchable`. It receives the model's query and narrows it. Every search, sync, and import starts from the query it returns:
+By default, every row in the model's table is searchable. When only some rows should appear in search results (published posts and never drafts, for example), implement `indexed` on `Searchable`. It receives the model's query and narrows it. Every search, sync, and import starts from the query it returns, though without any order it adds, since each search orders its own results:
 
 ```rust
 use laravel::db::Builder;

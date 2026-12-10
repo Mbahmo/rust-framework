@@ -59,7 +59,8 @@ pub trait Searchable: Model + __Declared {
     /// query unchanged, so the index holds every row.
     ///
     /// The query may also eager-load relations with `with`, which every search's results then
-    /// hold.
+    /// hold. An order the query adds is dropped, because each search, sync, and import chooses
+    /// its own.
     fn indexed(query: Builder<Self>) -> Builder<Self> {
         query
     }

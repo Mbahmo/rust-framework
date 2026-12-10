@@ -69,7 +69,8 @@ use crate::pagination::{Paginate, Paginator, SimplePaginator, paginate_with, sim
 #[must_use = "a search does nothing until it runs"]
 pub struct Query<M: Model> {
     terms: String,
-    /// `indexed(M::query())` with the relations that `with` loads, which the results come from.
+    /// `indexed(M::query())` without its order, with the relations that `with` loads, which the
+    /// results come from.
     base: Builder<M>,
     filters: Vec<Condition>,
     orders: Vec<Order>,
