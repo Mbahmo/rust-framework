@@ -181,14 +181,14 @@ impl DatabaseError {
         match self {
             Self::Encode(_) => true,
             // MySQL reports an out-of-range or incorrect value by its errno. PostgreSQL reports invalid
-            // text, a bad or overflowing datetime, an out-of-range number, and a comparison of
-            // mismatched types by SQLSTATE; other data exceptions, such as division by zero, aren't
-            // about the bound value.
+            // text, a byte its encoding refuses, a bad or overflowing datetime, an out-of-range number,
+            // and a comparison of mismatched types by SQLSTATE; other data exceptions, such as division
+            // by zero, aren't about the bound value.
             Self::Database(error) => match error.mysql_errno {
                 Some(errno) => matches!(errno, 1264 | 1292 | 1366 | 1525),
                 None => matches!(
                     error.code.as_deref(),
-                    Some("22P02" | "22007" | "22008" | "22003" | "42883" | "42804")
+                    Some("22P02" | "22021" | "22007" | "22008" | "22003" | "42883" | "42804")
                 ),
             },
             _ => false,

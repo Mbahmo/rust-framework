@@ -625,6 +625,7 @@ async fn cursor_contract(app: Application) -> laravel::Result<()> {
             json!({ "published_at": "soon", "id": 3, "_pointsToNextItems": true }),
             json!({ "published_at": { "timestamp": "2026-01-03T09:00:00Z" }, "id": "x", "_pointsToNextItems": true }),
             json!({ "published_at": 5, "id": 3, "_pointsToNextItems": false }),
+            json!({ "published_at": "\u{0}", "id": 3, "_pointsToNextItems": true }),
         ] {
             let cursor = URL_SAFE_NO_PAD.encode(forged.to_string());
             let page = headlines().cursor_paginate::<Headline>(2).cursor(&cursor).await?;
