@@ -40,6 +40,7 @@ The binary holds your Rust code, but your application still reads a few director
 - `public/`, which holds the assets that `npm run build` writes to `public/build/`
 - `resources/views/`, which holds your [views](views.md) and the root view every page renders in
 - `storage/`, which your application writes to, such as for uploads and log files
+- `lang/`, if your application has [translations](localization.md). Without it, your application runs in English and reports no error
 - `bootstrap/ssr/`, if you use server-side rendering
 
 Start the binary from your application's directory, the one that contains `public/`, `resources/`, and `storage/`. If your process manager starts it from somewhere else, set [`APP_BASE_PATH`](configuration.md#the-base-path) to your application's directory.
